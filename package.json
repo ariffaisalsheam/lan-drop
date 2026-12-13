@@ -1,0 +1,49 @@
+{
+  "name": "lan-drop",
+  "version": "1.0.0",
+  "description": "Zero-cloud LAN file sharing app up to 1 GB with Admin Panel and System Tray",
+  "author": "AFS",
+  "license": "MIT",
+  "main": "electron-main.js",
+  "scripts": {
+    "start": "electron .",
+    "web": "node server.js",
+    "test": "node --test test.js",
+    "build:win": "electron-builder --win"
+  },
+  "build": {
+    "appId": "com.afs.landrop",
+    "productName": "LAN Drop",
+    "directories": {
+      "output": "dist"
+    },
+    "files": [
+      "electron-main.js",
+      "server.js",
+      "index.html",
+      "build/**"
+    ],
+    "win": {
+      "target": [
+        {
+          "target": "nsis",
+          "arch": [
+            "x64"
+          ]
+        }
+      ],
+      "icon": "build/icon.ico"
+    },
+    "nsis": {
+      "oneClick": false,
+      "allowToChangeInstallationDirectory": true,
+      "createDesktopShortcut": true,
+      "createStartMenuShortcut": true,
+      "shortcutName": "LAN Drop"
+    }
+  },
+  "devDependencies": {
+    "electron": "^45.7.0",
+    "electron-builder": "^26.18.0"
+  }
+}
