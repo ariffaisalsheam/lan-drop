@@ -1,8 +1,20 @@
 'use strict';
 
-const { app, BrowserWindow, Tray, Menu, clipboard, shell, dialog, nativeImage } = require('electron');
+const {
+  app,
+  BrowserWindow,
+  Tray,
+  Menu,
+  Notification,
+  clipboard,
+  shell,
+  dialog,
+  nativeImage,
+  nativeTheme,
+} = require('electron');
+const fs = require('fs');
 const path = require('path');
-const { createLanServer } = require('./server');
+const { createLanServer, getLanUrls } = require('./server');
 
 // Prevent Chromium AppContainer sandbox ACL crash when installed in %LOCALAPPDATA%\Programs on Windows 11
 app.commandLine.appendSwitch('no-sandbox');
@@ -14,11 +26,33 @@ let serverInfo = null;
 let isQuitting = false;
 let shownTrayNotice = false;
 
+function extractCliFilePaths(argv) {
+  const startIdx = app.isPackaged ? 1 : 2;
+  const candidates = [];
+  for (let i = startIdx; i < argv.length; i += 1) {
+    const arg = argv[i];
+    if (!arg || arg.startsWith('-')) continue;
+    try {
+      const resolved = path.resolve(arg);
+      if (fs.existsSync(resolved) && fs.statSync(resolved).isFile()) {
+        candidates.push(resolved);
+      }
+    } catch {
+      // ignore invalid paths
+    }
+  }
+  return candidates;
+}
+
 const gotLock = app.requestSingleInstanceLock();
 if (!gotLock) {
   app.exit(0);
 } else {
-  app.on('second-instance', () => {
+  app.on('second-instance', (_event, commandLine) => {
+    const droppedPaths = extractCliFilePaths(commandLine);
+    if (lanApp && droppedPaths.length > 0) {
+      lanApp.importLocalFiles(droppedPaths).catch(() => {});
+    }
     if (mainWindow) {
       if (mainWindow.isMinimized()) mainWindow.restore();
       mainWindow.show();
@@ -31,17 +65,40 @@ function getUploadDir() {
   return path.join(app.getPath('userData'), 'uploads');
 }
 
+function showWindowAndFocus() {
+  if (!mainWindow || mainWindow.isDestroyed()) return;
+  if (mainWindow.isMinimized()) mainWindow.restore();
+  mainWindow.show();
+  mainWindow.focus();
+}
+
+function notifyDesktop(title, body) {
+  if (!Notification || !Notification.isSupported()) return;
+  if (mainWindow && mainWindow.isVisible() && mainWindow.isFocused()) return;
+  try {
+    const n = new Notification({
+      title,
+      body,
+      icon: path.join(__dirname, 'build', 'icon.ico'),
+    });
+    n.on('click', () => showWindowAndFocus());
+    n.show();
+  } catch {
+    // ignore notification errors
+  }
+}
+
 function createWindow(port) {
   mainWindow = new BrowserWindow({
-    width: 960,
-    height: 780,
+    width: 980,
+    height: 800,
     minWidth: 420,
     minHeight: 540,
     title: 'LAN Drop',
     icon: path.join(__dirname, 'build', 'icon.ico'),
     autoHideMenuBar: true,
     show: false,
-    backgroundColor: '#f6f4ef',
+    backgroundColor: nativeTheme.shouldUseDarkColors ? '#0b0f17' : '#f4f5f7',
     webPreferences: {
       nodeIntegration: false,
       contextIsolation: true,
@@ -73,23 +130,21 @@ function createWindow(port) {
   });
 }
 
-function buildTrayMenu() {
-  const primaryUrl =
-    serverInfo && serverInfo.urls && serverInfo.urls.length > 0
-      ? serverInfo.urls[0].url
-      : `http://localhost:${serverInfo ? serverInfo.port : 3000}`;
+function getActivePrimaryUrl() {
+  const port = serverInfo ? serverInfo.port : 3000;
+  const freshUrls = getLanUrls(port);
+  return freshUrls.length > 0 ? freshUrls[0].url : `http://localhost:${port}`;
+}
 
+function buildTrayMenu() {
+  const primaryUrl = getActivePrimaryUrl();
   const loginSettings = app.getLoginItemSettings();
+  const fileCount = lanApp ? lanApp.getState().files.length : 0;
 
   return Menu.buildFromTemplate([
     {
-      label: 'Open LAN Drop',
-      click: () => {
-        if (mainWindow) {
-          mainWindow.show();
-          mainWindow.focus();
-        }
-      },
+      label: `Open LAN Drop (${fileCount} shared)`,
+      click: () => showWindowAndFocus(),
     },
     {
       label: `Copy LAN URL (${primaryUrl})`,
@@ -97,8 +152,48 @@ function buildTrayMenu() {
         clipboard.writeText(primaryUrl);
       },
     },
+    { type: 'separator' },
     {
-      label: 'Open Uploads Folder',
+      label: 'Share Local Files...',
+      click: async () => {
+        if (!lanApp) return;
+        const result = await dialog.showOpenDialog({
+          title: 'Select files to share on LAN Drop',
+          properties: ['openFile', 'multiSelections'],
+        });
+        if (!result.canceled && result.filePaths.length > 0) {
+          const added = await lanApp.importLocalFiles(result.filePaths);
+          if (added.length > 0) showWindowAndFocus();
+        }
+      },
+    },
+    {
+      label: 'Export Shared Files to Folder...',
+      enabled: fileCount > 0,
+      click: async () => {
+        if (!lanApp) return;
+        const defaultPath = path.join(app.getPath('downloads'), 'LAN Drop Shared');
+        const result = await dialog.showOpenDialog({
+          title: 'Choose destination folder for shared files',
+          defaultPath: app.getPath('downloads'),
+          properties: ['openDirectory', 'createDirectory'],
+        });
+        if (result.canceled || result.filePaths.length === 0) return;
+        const dest = result.filePaths[0] || defaultPath;
+        const { exportedCount } = await lanApp.exportReadableFiles(dest);
+        if (exportedCount > 0) {
+          shell.openPath(dest);
+        } else {
+          dialog.showMessageBox({
+            type: 'info',
+            title: 'LAN Drop Export',
+            message: 'No unlocked, non-one-time files were available to export.',
+          });
+        }
+      },
+    },
+    {
+      label: 'Open Raw Storage Folder',
       click: () => {
         shell.openPath(getUploadDir());
       },
@@ -123,19 +218,30 @@ function buildTrayMenu() {
   ]);
 }
 
+function refreshTrayMenu() {
+  if (!tray) return;
+  const primaryUrl = getActivePrimaryUrl();
+  tray.setToolTip(`LAN Drop — ${primaryUrl}`);
+  tray.setContextMenu(buildTrayMenu());
+}
+
 function createTray() {
   const trayIcon = nativeImage.createFromPath(path.join(__dirname, 'build', 'tray.png'));
   tray = new Tray(trayIcon);
-  tray.setToolTip('LAN Drop — Local Network File Share');
-  tray.setContextMenu(buildTrayMenu());
+  refreshTrayMenu();
 
   tray.on('click', () => {
     if (!mainWindow) return;
     if (mainWindow.isVisible()) {
       mainWindow.focus();
     } else {
-      mainWindow.show();
+      showWindowAndFocus();
     }
+  });
+
+  tray.on('right-click', () => {
+    refreshTrayMenu();
+    tray.popUpContextMenu();
   });
 }
 
@@ -145,8 +251,26 @@ app.whenReady().then(async () => {
       port: 3000,
       uploadDir: getUploadDir(),
       htmlPath: path.join(__dirname, 'index.html'),
+      onUpload: (file) => {
+        refreshTrayMenu();
+        if (file.senderIp && file.senderIp !== '127.0.0.1' && file.senderIp !== 'Host PC') {
+          notifyDesktop('New LAN File Shared', `${file.name} from ${file.senderIp}`);
+        }
+      },
+      onBeam: (beam) => {
+        if (beam.senderIp && beam.senderIp !== '127.0.0.1') {
+          const itemLabel = beam.file ? beam.file.name : beam.message || 'Shared note';
+          notifyDesktop(`Incoming Beam from ${beam.senderName}`, itemLabel);
+        }
+      },
     });
     serverInfo = await lanApp.start(3000);
+
+    const startupFiles = extractCliFilePaths(process.argv);
+    if (startupFiles.length > 0) {
+      await lanApp.importLocalFiles(startupFiles).catch(() => {});
+    }
+
     createWindow(serverInfo.port);
     createTray();
   } catch (err) {

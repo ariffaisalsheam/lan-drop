@@ -4,19 +4,22 @@ Fast, zero-cloud file sharing and clipboard notes over your local Wi-Fi or Ether
 
 ## Features
 
-- **Direct Streaming Transfers (Up to 1 GB):** Streams uploads and downloads directly to/from disk with HTTP `Range` support, live speed/ETA progress, and automatic cleanup of aborted `.part` uploads.
-- **Per-File Passcode Lock:** Protect individual files with an optional passcode. Locked files prompt for and verify the passcode in-app (for both downloads and inline previews) as well as via a browser prompt for direct/QR links.
-- **Auto-Expiry & 1-Time Burn:** Set files to auto-expire (`1 min`, `5 min`, `15 min`, `1 hour`, or `24 hours`) with live countdown badges and automatic background cleanup, or enable **Delete after 1st download** (`1-TIME`).
-- **Real-Time LAN Sync:** Uses Server-Sent Events (SSE) to sync shared files, clipboard notes, and connected LAN devices in real time.
-- **Inline Preview & QR Sharing:** Preview images, video, audio, PDFs, and text/JSON directly in the browser, or share any file or the server URL via a built-in QR code.
-- **Host Admin Panel & PIN Lock:** Optional global guest PIN (`--pin`) plus an Admin Panel to view stats/activity logs, toggle Read-Only mode, block/unblock IPs, adjust max file size, and purge files or notes.
-- **Desktop App & CLI Server:** Run as a Windows desktop app with system tray support (`electron-main.js`) or as a standalone Node.js web server (`server.js`).
+- **Direct Streaming & Resumable Transfers (Up to 1 GB):** Streams uploads and downloads directly to/from disk with HTTP `Range` support, live speed/ETA progress, automatic chunked upload resume for large files (`> 8 MB`), parallel small-file uploads, retry/clear controls, and disk-space checks.
+- **Folder Drop & `Ctrl+V` Paste:** Drop entire folders or choose them via the folder picker, or press `Ctrl+V` anywhere in the app to upload clipboard screenshots/files or paste text straight into Notes.
+- **Multi-File Streaming ZIP Download:** Select specific files (or download all unlocked files) as a single `.zip` archive streamed directly from disk without buffering in RAM.
+- **Targeted "Beam to Device":** Push a file, note, or quick message directly to any connected LAN device (or all devices) with an instant incoming popup, chime, and desktop notification.
+- **Per-File Passcode Lock:** Protect individual files with an optional passcode. Locked files prompt for and verify the passcode before downloading, previewing, or deleting.
+- **Auto-Expiry & 1-Time Burn:** Set files to auto-expire (`1 min`, `5 min`, `15 min`, `1 hour`, or `24 hours`) with live countdown badges and automatic background cleanup, or enable **Delete after 1st download** (`1-TIME`) with Range/concurrency protection.
+- **Dark Mode, Thumbnails & Rich Preview:** Built-in Light/Dark theme toggle, image thumbnails, type filter chips (`All`, `Media`, `Docs & Code`, `Archives`, `Locked`), sorting, and a Preview modal with Next/Previous keyboard navigation (`←` / `→`) and formatted JSON/text viewing.
+- **Smart Notes & Offline-Safe Clipboard:** Auto-links URLs inside multi-line notes, generates QR codes per note, and includes a cross-origin clipboard fallback that works over `http://192.168.x.x` on phones and laptops.
+- **Host Admin Panel & PIN Lock:** Persistent settings (`Read-Only` mode, max file limit, Guest PIN, blocked IPs), live SSE PIN re-challenge, per-IP auth rate limiting, disk free-space telemetry, and activity logs.
+- **Windows Desktop App (`Electron`):** System tray controls with live LAN URL refresh, **Share Local Files...**, **Export Shared Files to Folder...**, desktop notifications on incoming shares/beams, and CLI/drag-onto-exe file sharing.
 
 ## Project Structure
 
-- [server.js](server.js) — Zero-dependency Node.js HTTP/SSE server (`http`, `fs`, `os`, `crypto`).
-- [index.html](index.html) — Self-contained web UI (drag-and-drop queue, passcode & preview modals, QR generator, admin panel).
-- [electron-main.js](electron-main.js) — Electron desktop wrapper with system tray integration.
+- [server.js](server.js) — Zero-dependency Node.js HTTP/SSE server (`http`, `fs`, `os`, `crypto`, `zlib`).
+- [index.html](index.html) — Self-contained web UI (drag-and-drop queue, dark mode, preview/beam/passcode modals, QR generator, admin panel).
+- [electron-main.js](electron-main.js) — Electron desktop wrapper with system tray, local import/export, and desktop notifications.
 - [test.js](test.js) — Automated integration and unit test suite (`node --test`).
 - [start.bat](start.bat) — One-click Windows launcher for the standalone server.
 
@@ -43,7 +46,7 @@ npm start
 npm run build:win
 ```
 
-Outputs are generated in `dist/` (`LAN Drop Setup 1.0.0.exe` and `dist/win-unpacked/LAN Drop.exe`).
+Outputs are generated in `dist/` (`LAN Drop Setup 1.1.0.exe` and `dist/win-unpacked/LAN Drop.exe`).
 
 ## CLI Options (`server.js`)
 
